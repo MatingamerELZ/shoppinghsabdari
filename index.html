@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>سامانه مدیریت اجاره خودرو | RentalMS</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@100;400;700&display=swap');
+        body {
+            font-family: 'Vazirmatn', sans-serif;
+            background-color: #f8fafc;
+        }
+        .sidebar-link.active {
+            background-color: #1e293b;
+            color: #f8fafc;
+            border-right: 4px solid #3b82f6;
+        }
+        [v-cloak] { display: none; }
+        .modal {
+            background-color: rgba(0,0,0,0.5);
+        }
+        @media print {
+            .no-print { display: none !important; }
+            body { background: white; }
+            .modal { background: white; position: static; }
+        }
+    </style>
+</head>
+<body class="text-gray-800">
+
+<div id="app" class="flex min-h-screen">
+    <!-- Sidebar -->
+    <aside class="w-64 bg-slate-900 text-slate-300 hidden md:flex flex-col flex-shrink-0 no-print">
+        <div class="p-6 text-2xl font-bold text-white flex items-center gap-2">
+            <i data-lucide="car"></i>
+            <span>مدیریت خودرو</span>
+        </div>
+        <nav class="flex-1 px-4 space-y-1 overflow-y-auto">
+            <a href="#" onclick="switchTab('dashboard')" class="sidebar-link flex items-center gap-3 py-3 px-4 rounded transition active" id="btn-dashboard">
+                <i data-lucide="layout-dashboard"></i> داشبورد
+            </a>
+            <a href="#" onclick="switchTab('cars')" class="sidebar-link flex items-center gap-3 py-3 px-4 rounded transition" id="btn-cars">
+                <i data-lucide="truck"></i> مدیریت خودروها
+            </a>
+            <a href="#" onclick="switchTab('customers')" class="sidebar-link flex items-center gap-3 py-3 px-4 rounded transition" id="btn-customers">
+                <i data-lucide="users"></i> مشتریان
+            </a>
+            <a href="#" onclick="switchTab('rentals')" class="sidebar-link flex items-center gap-3 py-3 px-4 rounded transition" id="btn-rentals">
+                <i data-lucide="file-text"></i> قراردادهای اجاره
+            </a>
+            <a href="#" onclick="switchTab('expenses')" class="sidebar-link flex items-center gap-3 py-3 px-4 rounded transition" id="btn-expenses">
+                <i data-lucide="wrench"></i> هزینه‌های خودرو
+            </a>
+            <a href="#" onclick="switchTab('reports')" class="sidebar-link flex items-center gap-3 py-3 px-4 rounded transition" id="btn-reports">
+                <i data-lucide="bar-chart-3"></i> گزارش‌گیری
+            </a>
+            <a href="#" onclick="switchTab('schedule')" class="sidebar-link flex items-center gap-3 py-3 px-4 rounded transition" id="btn-schedule">
+                <i data-lucide="calendar"></i> زمان‌بندی
+            </a>
+        </nav>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col min-w-0">
+        <!-- Header -->
+        <header class="h-16 bg-white border-b flex items-center justify-between px-6 sticky top-0 z-10 no-print">
+            <button onclick="toggleMobileSidebar()" class="md:hidden text-gray-500"><i data-lucide="menu"></i></button>
+            <div class="relative w-64 md:w-96">
+                <input type="text" id="globalSearch" onkeyup="handleGlobalSearch(this.value)" placeholder="جستجو (پلاک، مدل، نام مشتری...)" class="w-full bg-gray-100 border-none rounded-full py-2 px-10 focus:ring-2 focus:ring-blue-500 outline-none">
+                <i data-lucide="search" class="absolute left-3 top-2.5 text-gray-400 w-5 h-5"></i>
+            </div>
+            <div class="flex items-center gap-4">
+                <div class="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold">م</div>
+            </div>
+        </header>
+
+        <!-- Dynamic View Area -->
+        <div id="view-container" class="p-6 overflow-y-auto flex-1"></div>
+    </main>
+
+    <!-- Modal Placeholder -->
+    <div id="modal-container" class="fixed inset-0 z-50 flex items-center justify-center modal hidden">
+        <div class="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 relative">
+            <button onclick="closeModal()" class="absolute top-4 left-4 text-gray-400 hover:text-gray-600 no-print">
+                <i data-lucide="x"></i>
+            </button>
+            <div id="modal-content"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- State & Data ---
+    let cars = JSON.parse(localStorage.getItem('rms_cars_v2')) || [];
+    let customers = JSON.parse(localStorage.getItem('rms_customers_v2')) || [];
+    let rentals = JSON.parse(localStorage.getItem('rms_rentals_v2')) || [];
+    let expenses = JSON.parse(localStorage.getItem('rms_expenses_v2')) || [];
+    let currentTab = 'dashboard';
+
+    const saveData = () => {
+        localStorage.setItem('rms_cars_v2', JSON.stringify(cars));
+        localStorage.setItem('rms_customers_v2', JSON.stringify(customers));
+        localStorage.setItem('rms_rentals_v2', JSON.stringify(rentals));
+        localStorage.setItem('rms_expenses_v2', JSON.stringify(expenses));
+    };
+
+    function switchTab(tabId) {
+        currentTab = tabId;
+        document.querySelectorAll('.sidebar-link').forEach(link => link.classList.remove('active'));
+        document.getElementById(`btn-${tabId}`).classList.add('active');
+        renderView();
+    }
+
+    function renderView() {
+        const container = document.getElementById('view-container');
+        switch(currentTab) {
+            case 'dashboard': renderDashboard(container); break;
+            case 'cars': renderCars(container); break;
+            case 'customers': renderCustomers(container); break;
+            case 'rentals': renderRentals(container); break;
+            case 'expenses': renderExpenses(container); break;
+            case 'reports': renderReports(container); break;
+            case 'schedule': renderSchedule(container); break;
+        }
+        lucide.createIcons();
+    }
+
+    // --- Dashboard ---
+    function renderDashboard(container) {
+        const activeRentals = rentals.filter(r => !r.returnDate).length;
+        const totalProfit = rentals.reduce((acc, r) => acc + (Number(r.totalPayable) || 0), 0) - expenses.reduce((acc, ex) => acc + (Number(ex.amount) || 0), 0);
+        
+        container.innerHTML = `
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+                <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                    <div class="text-xs font-bold text-gray-400 mb-1 uppercase">اجاره‌های فعال</div>
+                    <div class="text-3xl font-black text-blue-600">${activeRentals}</div>
+                </div>
+                <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                    <div class="text-xs font-bold text-gray-400 mb-1 uppercase">کل خودروها</div>
+                    <div class="text-3xl font-black text-gray-800">${cars.length}</div>
+                </div>
+                <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                    <div class="text-xs font-bold text-gray-400 mb-1 uppercase">سود ناخالص کل</div>
+                    <div class="text-2xl font-black text-green-600">${totalProfit.toLocaleString()} <span class="text-xs">ریال</span></div>
+                </div>
+                <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                    <div class="text-xs font-bold text-gray-400 mb-1 uppercase">مشتریان بدهکار</div>
+                    <div class="text-3xl font-black text-red-600">${customers.filter(c => c.status === 'بدهکار').length}</div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                <div class="bg-white rounded-xl shadow-sm border p-6">
+                    <h3 class="font-bold mb-4 flex items-center gap-2"><i data-lucide="clock" class="w-5 h-5 text-amber-500"></i> آخرین قراردادها</h3>
+                    <div class="space-y-3">
+                        ${rentals.slice(-5).reverse().map(r => `
+                            <div class="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
+                                <div>
+                                    <div class="font-bold text-sm">${r.customerName}</div>
+                                    <div class="text-xs text-gray-500">${r.carModel}</div>
+                                </div>
+                                <span class="px-2 py-1 rounded-full text-[10px] ${r.returnDate ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}">
+                                    ${r.returnDate ? 'استرداد شده' : 'در دست مشتری'}
+                                </span>
+                            </div>
+                        `).join('') || '<div class="text-center text-gray-400 py-4 text-sm">موردی یافت نشد</div>'}
+                    </div>
+                </div>
+                <div class="bg-white rounded-xl shadow-sm border p-6">
+                    <h3 class="font-bold mb-4 flex items-center gap-2"><i data-lucide="alert-circle" class="w-5 h-5 text-red-500"></i> هشدار سرویس</h3>
+                    <div class="space-y-3">
+                        ${cars.filter(c => (c.currentKm - (c.lastServiceKm || 0)) > 4500).map(c => `
+                            <div class="p-3 bg-red-50 border border-red-100 rounded-lg flex justify-between items-center">
+                                <div class="text-sm font-bold text-red-700">${c.model} (${c.plate})</div>
+                                <div class="text-xs text-red-600">${c.currentKm - (c.lastServiceKm || 0)} کیلومتر کارکرد اضافی</div>
+                            </div>
+                        `).join('') || '<div class="text-center text-gray-400 py-4 text-sm">تمامی خودروها در وضعیت مناسب هستند</div>'}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    // --- Cars ---
+    function renderCars(container) {
+        container.innerHTML = `
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-2xl font-bold">ناوگان خودرو</h2>
+                <button onclick="showCarForm()" class="bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 font-bold"><i data-lucide="plus"></i> افزودن خودرو</button>
+            </div>
+            <div class="bg-white rounded-xl shadow-sm border overflow-hidden">
+                <table class="w-full text-right">
+                    <thead class="bg-gray-50 border-b text-sm">
+                        <tr>
+                            <th class="px-6 py-4">مدل</th>
+                            <th class="px-6 py-4 text-center">پلاک</th>
+                            <th class="px-6 py-4 text-center">کیلومتر فعلی</th>
+                            <th class="px-6 py-4 text-center">وضعیت</th>
+                            <th class="px-6 py-4 text-center">عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody class="text-sm">
+                        ${cars.map((c, idx) => `
+                            <tr class="border-b hover:bg-gray-50">
+                                <td class="px-6 py-4 font-bold">${c.model}</td>
+                                <td class="px-6 py-4 text-center">${c.plate}</td>
+                                <td class="px-6 py-4 text-center">${Number(c.currentKm).toLocaleString()}</td>
+                                <td class="px-6 py-4 text-center">
+                                    <span class="px-2 py-1 rounded text-[10px] font-bold ${c.status === 'آزاد' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}">${c.status}</span>
+                                </td>
+                                <td class="px-6 py-4 text-center flex justify-center gap-3">
+                                    <button onclick="showCarForm(${idx})" class="text-blue-600"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                                    <button onclick="deleteCar(${idx})" class="text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function showCarForm(idx = null) {
+        const car = idx !== null ? cars[idx] : { model: '', plate: '', year: '', currentKm: 0, status: 'آزاد', lastServiceKm: 0 };
+        openModal(`
+            <h3 class="text-xl font-bold mb-6">${idx !== null ? 'ویرایش خودرو' : 'ثبت خودرو جدید'}</h3>
+            <form onsubmit="handleCarSubmit(event, ${idx})" class="grid grid-cols-2 gap-4">
+                <div><label class="block text-xs font-bold mb-1">مدل</label><input type="text" name="model" value="${car.model}" required class="w-full border rounded-lg p-2"></div>
+                <div><label class="block text-xs font-bold mb-1">پلاک</label><input type="text" name="plate" value="${car.plate}" required class="w-full border rounded-lg p-2"></div>
+                <div><label class="block text-xs font-bold mb-1">کیلومتر فعلی</label><input type="number" name="currentKm" value="${car.currentKm}" required class="w-full border rounded-lg p-2"></div>
+                <div><label class="block text-xs font-bold mb-1">وضعیت</label><select name="status" class="w-full border rounded-lg p-2"><option value="آزاد">آزاد</option><option value="تعمیرات">تعمیرات</option></select></div>
+                <button type="submit" class="col-span-2 bg-blue-600 text-white py-2 rounded-lg font-bold">ذخیره</button>
+            </form>
+        `);
+    }
+
+    function handleCarSubmit(e, idx) {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target));
+        if (idx !== null) cars[idx] = { ...cars[idx], ...data };
+        else cars.push({ id: Date.now(), ...data });
+        saveData(); closeModal(); renderView();
+    }
+
+    function deleteCar(idx) {
+        if(confirm('آیا حذف شود؟')) { cars.splice(idx, 1); saveData(); renderView(); }
+    }
+
+    // --- Customers ---
+    function renderCustomers(container) {
+        container.innerHTML = `
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-2xl font-bold">مشتریان</h2>
+                <button onclick="showCustomerForm()" class="bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 font-bold"><i data-lucide="user-plus"></i> مشتری جدید</button>
+            </div>
+            <div class="bg-white rounded-xl shadow-sm border overflow-hidden">
+                <table class="w-full text-right text-sm">
+                    <thead class="bg-gray-50 border-b">
+                        <tr><th class="px-6 py-4">نام</th><th class="px-6 py-4">تماس</th><th class="px-6 py-4">وضعیت</th><th class="px-6 py-4">عملیات</th></tr>
+                    </thead>
+                    <tbody>
+                        ${customers.map((c, idx) => `
+                            <tr class="border-b">
+                                <td class="px-6 py-4 font-bold">${c.name}</td>
+                                <td class="px-6 py-4">${c.phone}</td>
+                                <td class="px-6 py-4"><span class="px-2 py-1 rounded text-[10px] bg-green-100 text-green-700">${c.status}</span></td>
+                                <td class="px-6 py-4 flex gap-3">
+                                    <button onclick="showCustomerForm(${idx})" class="text-blue-600"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                                    <button onclick="deleteCustomer(${idx})" class="text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function showCustomerForm(idx = null) {
+        const c = idx !== null ? customers[idx] : { name: '', phone: '', nationalId: '', status: 'عادی' };
+        openModal(`
+            <h3 class="text-xl font-bold mb-6">ثبت مشتری</h3>
+            <form onsubmit="handleCustomerSubmit(event, ${idx})" class="grid grid-cols-2 gap-4">
+                <div class="col-span-2"><label class="block text-xs font-bold">نام</label><input name="name" value="${c.name}" required class="w-full border rounded p-2"></div>
+                <div><label class="block text-xs font-bold">تلفن</label><input name="phone" value="${c.phone}" required class="w-full border rounded p-2"></div>
+                <div><label class="block text-xs font-bold">کد ملی</label><input name="nationalId" value="${c.nationalId}" required class="w-full border rounded p-2"></div>
+                <button type="submit" class="col-span-2 bg-blue-600 text-white py-2 rounded font-bold">ذخیره</button>
+            </form>
+        `);
+    }
+
+    function handleCustomerSubmit(e, idx) {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target));
+        if (idx !== null) customers[idx] = { ...customers[idx], ...data };
+        else customers.push({ id: Date.now(), ...data });
+        saveData(); closeModal(); renderView();
+    }
+
+    function deleteCustomer(idx) {
+        if(confirm('آیا حذف شود؟')) { customers.splice(idx, 1); saveData(); renderView(); }
+    }
+
+    // --- Rentals ---
+    function renderRentals(container) {
+        container.innerHTML = `
+            <div class="flex justify-between items-center mb-6 no-print">
+                <h2 class="text-2xl font-bold">قراردادها</h2>
+                <div class="flex gap-2">
+                    <button onclick="exportToExcel('rentals')" class="bg-green-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 font-bold"><i data-lucide="file-spreadsheet"></i> خروجی اکسل</button>
+                    <button onclick="showCheckoutForm()" class="bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 font-bold"><i data-lucide="key"></i> خروج خودرو</button>
+                </div>
+            </div>
+            <div class="bg-white rounded-xl shadow-sm border overflow-hidden">
+                <table class="w-full text-right text-sm">
+                    <thead class="bg-gray-50 border-b">
+                        <tr><th class="px-6 py-4">قرارداد</th><th class="px-6 py-4">مشتری</th><th class="px-6 py-4">خودرو</th><th class="px-6 py-4">وضعیت</th><th class="px-6 py-4">عملیات</th></tr>
+                    </thead>
+                    <tbody>
+                        ${rentals.map((r, idx) => `
+                            <tr class="border-b">
+                                <td class="px-6 py-4">#${r.id.toString().slice(-6)}</td>
+                                <td class="px-6 py-4 font-bold">${r.customerName}</td>
+                                <td class="px-6 py-4">${r.carModel}</td>
+                                <td class="px-6 py-4">
+                                    <span class="px-2 py-1 rounded text-[10px] ${r.returnDate ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}">${r.returnDate ? 'تسویه شده' : 'فعال'}</span>
+                                </td>
+                                <td class="px-6 py-4 flex gap-2">
+                                    ${!r.returnDate ? `<button onclick="showCheckinForm(${idx})" class="text-blue-600 border border-blue-200 px-2 py-1 rounded text-xs font-bold bg-blue-50">ثبت ورود</button>` : `<button onclick="viewInvoice(${idx})" class="text-gray-600"><i data-lucide="printer" class="w-4 h-4"></i></button>`}
+                                </td>
+                            </tr>
+                        `).reverse().join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function showCheckoutForm() {
+        const avail = cars.filter(c => c.status === 'آزاد');
+        if(!avail.length || !customers.length) return alert('خودرو یا مشتری یافت نشد');
+        openModal(`
+            <h3 class="text-xl font-bold mb-6">خروج خودرو (قرارداد جدید)</h3>
+            <form onsubmit="handleCheckout(event)" class="grid grid-cols-2 gap-4">
+                <div><label class="block text-xs font-bold">خودرو</label><select name="carId" class="w-full border rounded p-2">${avail.map(c => `<option value="${c.id}">${c.model} (${c.plate})</option>`)}</select></div>
+                <div><label class="block text-xs font-bold">مشتری</label><select name="customerId" class="w-full border rounded p-2">${customers.map(c => `<option value="${c.id}">${c.name}</option>`)}</select></div>
+                <div><label class="block text-xs font-bold">کیلومتر خروج</label><input type="number" name="outKm" required class="w-full border rounded p-2"></div>
+                <div><label class="block text-xs font-bold">تاریخ خروج</label><input type="date" name="outDate" value="${new Date().toISOString().split('T')[0]}" class="w-full border rounded p-2"></div>
+                <div><label class="block text-xs font-bold">اجاره روزانه</label><input type="number" name="dailyRate" required class="w-full border rounded p-2"></div>
+                <div><label class="block text-xs font-bold">بیمه روزانه</label><input type="number" name="dailyInsurance" value="0" class="w-full border rounded p-2"></div>
+                <button type="submit" class="col-span-2 bg-green-600 text-white py-2 rounded font-bold">ثبت خروج</button>
+            </form>
+        `);
+    }
+
+    function handleCheckout(e) {
+        e.preventDefault();
+        const d = Object.fromEntries(new FormData(e.target));
+        const car = cars.find(c => c.id == d.carId);
+        const cust = customers.find(c => c.id == d.customerId);
+        rentals.push({ ...d, id: Date.now(), carModel: car.model, carPlate: car.plate, customerName: cust.name, returnDate: null });
+        car.status = 'در اجاره';
+        saveData(); closeModal(); renderView();
+    }
+
+    function showCheckinForm(idx) {
+        const r = rentals[idx];
+        openModal(`
+            <h3 class="text-xl font-bold mb-4">ثبت ورود و تسویه</h3>
+            <form onsubmit="handleCheckin(event, ${idx})" class="grid grid-cols-2 gap-4">
+                <div><label class="block text-xs font-bold">کیلومتر ورود</label><input type="number" name="inKm" required class="w-full border rounded p-2"></div>
+                <div><label class="block text-xs font-bold">تاریخ ورود</label><input type="date" name="inDate" value="${new Date().toISOString().split('T')[0]}" class="w-full border rounded p-2"></div>
+                <div><label class="block text-xs font-bold">هزینه جانبی</label><input type="number" name="otherCosts" value="0" class="w-full border rounded p-2"></div>
+                <div><label class="block text-xs font-bold">تخفیف</label><input type="number" name="discount" value="0" class="w-full border rounded p-2"></div>
+                <button type="submit" class="col-span-2 bg-blue-600 text-white py-2 rounded font-bold">محاسبه و تسویه</button>
+            </form>
+        `);
+    }
+
+    function handleCheckin(e, idx) {
+        e.preventDefault();
+        const d = Object.fromEntries(new FormData(e.target));
+        const r = rentals[idx];
+        const days = Math.max(1, Math.ceil((new Date(d.inDate) - new Date(r.outDate)) / 86400000));
+        const total = (days * r.dailyRate) + (days * r.dailyInsurance) + Number(d.otherCosts) - Number(d.discount);
+        rentals[idx] = { ...r, ...d, days, totalPayable: total, returnDate: d.inDate };
+        const car = cars.find(c => c.id == r.carId);
+        car.status = 'آزاد'; car.currentKm = d.inKm;
+        saveData(); closeModal(); viewInvoice(idx);
+    }
+
+    function viewInvoice(idx) {
+        const r = rentals[idx];
+        openModal(`
+            <div id="invoice" class="p-8 bg-white border shadow-sm rounded">
+                <div class="flex justify-between border-b pb-4 mb-4">
+                    <h2 class="text-xl font-black text-blue-800">صورتحساب نهایی</h2>
+                    <div class="text-left text-[10px] text-gray-400">#${r.id}</div>
+                </div>
+                <div class="grid grid-cols-2 text-sm mb-6 gap-y-1">
+                    <div>مشتری: <b>${r.customerName}</b></div>
+                    <div>خودرو: <b>${r.carModel}</b></div>
+                    <div>تاریخ خروج: ${r.outDate}</div>
+                    <div>تاریخ ورود: ${r.inDate}</div>
+                    <div>تعداد روز: ${r.days}</div>
+                </div>
+                <div class="border-t pt-4 space-y-2 text-sm">
+                    <div class="flex justify-between"><span>هزینه اجاره:</span><span>${(r.days * r.dailyRate).toLocaleString()}</span></div>
+                    <div class="flex justify-between"><span>بیمه:</span><span>${(r.days * r.dailyInsurance).toLocaleString()}</span></div>
+                    <div class="flex justify-between font-black text-lg border-t pt-2"><span>قابل پرداخت:</span><span class="text-blue-700">${Number(r.totalPayable).toLocaleString()} ریال</span></div>
+                </div>
+            </div>
+            <div class="mt-6 flex gap-2 no-print">
+                <button onclick="exportToImage('invoice', 'facture-${r.id}')" class="flex-1 bg-blue-600 text-white py-2 rounded font-bold">ذخیره تصویر</button>
+                <button onclick="window.print()" class="bg-gray-800 text-white px-4 py-2 rounded font-bold">چاپ</button>
+            </div>
+        `);
+    }
+
+    // --- Expenses ---
+    function renderExpenses(container) {
+        container.innerHTML = `
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-2xl font-bold">هزینه‌های ناوگان</h2>
+                <button onclick="showExpenseForm()" class="bg-red-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 font-bold"><i data-lucide="plus"></i> ثبت هزینه</button>
+            </div>
+            <div class="bg-white border rounded-xl overflow-hidden">
+                <table class="w-full text-right text-sm">
+                    <thead class="bg-gray-50 border-b"><tr><th class="p-4">خودرو</th><th class="p-4">نوع</th><th class="p-4">مبلغ</th><th class="p-4">عملیات</th></tr></thead>
+                    <tbody>
+                        ${expenses.map((ex, i) => `
+                            <tr class="border-b">
+                                <td class="p-4">${ex.carModel}</td>
+                                <td class="p-4">${ex.type}</td>
+                                <td class="p-4 font-bold text-red-600">${Number(ex.amount).toLocaleString()}</td>
+                                <td class="p-4"><button onclick="deleteExpense(${i})" class="text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function showExpenseForm() {
+        openModal(`
+            <h3 class="text-xl font-bold mb-4">ثبت هزینه</h3>
+            <form onsubmit="handleExpense(event)" class="space-y-4">
+                <select name="carId" class="w-full border rounded p-2">${cars.map(c => `<option value="${c.id}">${c.model}</option>`)}</select>
+                <input name="type" placeholder="نوع هزینه (تعمیر، روغن...)" required class="w-full border rounded p-2">
+                <input type="number" name="amount" placeholder="مبلغ ریال" required class="w-full border rounded p-2">
+                <button class="w-full bg-red-600 text-white py-2 rounded font-bold">ثبت نهایی</button>
+            </form>
+        `);
+    }
+
+    function handleExpense(e) {
+        e.preventDefault();
+        const d = Object.fromEntries(new FormData(e.target));
+        const car = cars.find(c => c.id == d.carId);
+        expenses.push({ ...d, carModel: car.model, id: Date.now() });
+        saveData(); closeModal(); renderView();
+    }
+
+    function deleteExpense(i) {
+        if(confirm('حذف شود؟')) { expenses.splice(i, 1); saveData(); renderView(); }
+    }
+
+    // --- Reports ---
+    function renderReports(container) {
+        container.innerHTML = `
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-2xl font-bold">گزارشات مالی</h2>
+                <button onclick="exportToExcel('reports')" class="bg-green-700 text-white px-4 py-2 rounded-lg font-bold">خروجی اکسل مالی</button>
+            </div>
+            <div class="bg-white p-6 border rounded-xl overflow-x-auto">
+                <table id="reportTbl" class="w-full text-right text-sm">
+                    <thead><tr class="border-b"><th class="p-4">خودرو</th><th class="p-4">درآمد</th><th class="p-4">هزینه</th><th class="p-4">سود خالص</th></tr></thead>
+                    <tbody>
+                        ${cars.map(c => {
+                            const inc = rentals.filter(r => r.carId == c.id).reduce((a,r) => a+(Number(r.totalPayable)||0), 0);
+                            const exp = expenses.filter(e => e.carId == c.id).reduce((a,e) => a+(Number(e.amount)||0), 0);
+                            return `<tr class="border-b"><td class="p-4 font-bold">${c.model}</td><td class="p-4 text-green-600">${inc.toLocaleString()}</td><td class="p-4 text-red-600">${exp.toLocaleString()}</td><td class="p-4 font-black">${(inc-exp).toLocaleString()}</td></tr>`;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    // --- Schedule ---
+    function renderSchedule(container) {
+        container.innerHTML = `
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-2xl font-bold">وضعیت فعلی ناوگان</h2>
+                <button onclick="exportToImage('fleet-status', 'fleet')" class="bg-blue-600 text-white px-4 py-2 rounded-lg font-bold">ذخیره عکس وضعیت</button>
+            </div>
+            <div id="fleet-status" class="bg-white p-6 border rounded-xl grid grid-cols-1 md:grid-cols-2 gap-4">
+                ${cars.map(c => `
+                    <div class="p-4 border rounded-lg flex justify-between items-center ${c.status === 'آزاد' ? 'bg-green-50' : 'bg-amber-50'}">
+                        <div>
+                            <div class="font-black text-lg">${c.model}</div>
+                            <div class="text-xs text-gray-500">${c.plate}</div>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-[10px] font-bold uppercase ${c.status === 'آزاد' ? 'text-green-600' : 'text-amber-600'}">${c.status}</div>
+                            <div class="text-sm font-bold">${Number(c.currentKm).toLocaleString()} KM</div>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    }
+
+    // --- Shared Functions ---
+    function openModal(html) { document.getElementById('modal-content').innerHTML = html; document.getElementById('modal-container').classList.remove('hidden'); lucide.createIcons(); }
+    function closeModal() { document.getElementById('modal-container').classList.add('hidden'); }
+    function toggleMobileSidebar() { document.querySelector('aside').classList.toggle('hidden'); }
+
+    async function exportToImage(id, name) {
+        const canvas = await html2canvas(document.getElementById(id), { scale: 2 });
+        const link = document.createElement('a');
+        link.download = `${name}.png`;
+        link.href = canvas.toDataURL();
+        link.click();
+    }
+
+    function exportToExcel(type) {
+        let data = [];
+        if(type === 'rentals') {
+            data = rentals.map(r => ({ 'مشتری': r.customerName, 'خودرو': r.carModel, 'خروج': r.outDate, 'ورود': r.inDate || '---', 'مبلغ': r.totalPayable || 0 }));
+        } else {
+            data = cars.map(c => ({ 'خودرو': c.model, 'درآمد': rentals.filter(r => r.carId == c.id).reduce((a,r) => a+(Number(r.totalPayable)||0), 0), 'هزینه': expenses.filter(e => e.carId == c.id).reduce((a,e) => a+(Number(e.amount)||0), 0) }));
+        }
+        const ws = XLSX.utils.json_to_sheet(data);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Data");
+        XLSX.writeFile(wb, `${type}.xlsx`);
+    }
+
+    function handleGlobalSearch(v) {
+        if(!v) return renderView();
+        const found = cars.filter(c => c.model.includes(v) || c.plate.includes(v));
+        document.getElementById('view-container').innerHTML = `<div class="bg-white p-6 border rounded-xl"><h3 class="font-bold mb-4">نتایج:</h3>${found.map(f => `<div class="p-2 border-b text-sm">${f.model} (${f.plate}) - ${f.status}</div>`).join('') || 'یافت نشد'}</div>`;
+    }
+
+    window.onload = () => {
+        if(!cars.length) {
+            cars = [{id:1, model:'پژو 207', plate:'12-345', currentKm:15000, status:'آزاد'}];
+            customers = [{id:1, name:'مدیر سیستم', phone:'0912', status:'عادی'}];
+            saveData();
+        }
+        switchTab('dashboard');
+    };
+</script>
+</body>
+</html>
